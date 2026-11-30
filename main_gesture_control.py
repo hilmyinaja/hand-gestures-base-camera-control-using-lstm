@@ -81,6 +81,11 @@ def open_camera():
     if not cap.isOpened():
         cap = cv2.VideoCapture(0)
     if cap.isOpened():
+        if not is_windows:
+            # Pada Linux/WSL/Raspberry Pi, gunakan MJPG + buffer 1 agar stream USB tidak timeout
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            cap.set(cv2.CAP_PROP_FPS, 30)
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
     return cap
@@ -159,12 +164,17 @@ def main():
     mirror_view = True
     start_time = time.time()
     prev_time = time.time()
+    read_fail_count = 0
 
     while True:
         ret, frame = cap.read()
         if not ret:
+            read_fail_count += 1
+            if read_fail_count == 1 or read_fail_count % 5 == 0:
+                print(f"[Peringatan] Gagal membaca frame webcam (percobaan ke-{read_fail_count}). Menunggu stream video...")
             time.sleep(0.05)
             continue
+        read_fail_count = 0
 
         if mirror_view:
             frame = cv2.flip(frame, 1)
