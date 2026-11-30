@@ -221,8 +221,9 @@ def main():
     status_msg = "Tekan SPASI (Single) atau C (Auto-Burst)"
     status_color = (255, 255, 255)
 
-    start_time = time.time()
+    start_time = time.monotonic()
     prev_time = time.time()
+    last_timestamp_ms = -1
 
     while True:
         ret, frame = cap.read()
@@ -241,7 +242,10 @@ def main():
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
 
-        timestamp_ms = int((time.time() - start_time) * 1000)
+        timestamp_ms = int((time.monotonic() - start_time) * 1000)
+        if timestamp_ms <= last_timestamp_ms:
+            timestamp_ms = last_timestamp_ms + 1
+        last_timestamp_ms = timestamp_ms
         result = detector.detect_for_video(mp_image, timestamp_ms)
 
         # Hitung FPS real-time

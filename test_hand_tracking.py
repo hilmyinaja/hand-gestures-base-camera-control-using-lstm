@@ -67,8 +67,9 @@ def main():
     print("Tekan 'm' untuk toggle Mirror (Cermin) ON/OFF.")
     print("Tekan 'q' atau 'ESC' untuk menutup jendela.")
 
-    start_time = time.time()
-    prev_frame_time = time.time()
+    start_time = time.monotonic()
+    prev_frame_time = time.monotonic()
+    last_timestamp_ms = -1
 
     while True:
         ret, frame = cap.read()
@@ -86,14 +87,17 @@ def main():
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
 
-        # Hitung timestamp dalam milidetik (diperlukan untuk mode VIDEO)
-        timestamp_ms = int((time.time() - start_time) * 1000)
+        # Hitung timestamp dalam milidetik secara strictly increasing (diperlukan untuk mode VIDEO)
+        timestamp_ms = int((time.monotonic() - start_time) * 1000)
+        if timestamp_ms <= last_timestamp_ms:
+            timestamp_ms = last_timestamp_ms + 1
+        last_timestamp_ms = timestamp_ms
 
         # Inferensi deteksi landmark tangan
         detection_result = detector.detect_for_video(mp_image, timestamp_ms)
 
         # Hitung FPS
-        now = time.time()
+        now = time.monotonic()
         fps = 1.0 / (now - prev_frame_time) if (now - prev_frame_time) > 0 else 0
         prev_frame_time = now
 

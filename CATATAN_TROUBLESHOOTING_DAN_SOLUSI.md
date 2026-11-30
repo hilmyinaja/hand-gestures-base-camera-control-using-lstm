@@ -23,6 +23,7 @@ Dokumen ini merangkum seluruh kendala teknis, tantangan integrasi perangkat kera
 | 8 | **Stream Video USB** | OpenCV V4L2 macet (`select() timeout`) saat streaming lewat `usbipd` | Paksa format terkompresi `MJPG`, `BUFFERSIZE = 1`, dan `FPS = 30` pada `open_camera()` | [main_gesture_control.py](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/main_gesture_control.py) |
 | 9 | **GUI Display WSLg** | OpenCV Qt crash: plugin `xcb` gagal dimuat (`libSM.so.6` tidak ada) | Identifikasi via `QT_DEBUG_PLUGINS=1` & `ldd`, install paket `libsm6`, `libxcb-*`, `libgl1` | WSLg X11/Wayland |
 | 10 | **Integrasi Kamera** | Layar Sony A5000 macet di *"Connecting..."* & potensi webcam *freeze* saat capture | Gunakan mode `PC Remote`, sinkronisasi `get_config_choices()`, dan `CameraWorker` thread asinkron | [camera_control.py](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/camera_control.py), [main_gesture_control.py](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/main_gesture_control.py) |
+| 11 | **MediaPipe Timestamp** | Crash mendadak `ValueError: Input timestamp must be monotonically increasing` | Gunakan `time.monotonic()` + penjagaan `timestamp_ms > last_timestamp_ms` pada seluruh skrip webcam | [main_gesture_control.py](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/main_gesture_control.py), [data_collector.py](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/data_collector.py), [test_hand_tracking.py](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/test_hand_tracking.py) |
 
 ---
 
@@ -131,6 +132,13 @@ Dokumen ini merangkum seluruh kendala teknis, tantangan integrasi perangkat kera
 
 ---
 
+### 11. Crash Mendadak MediaPipe (`Input timestamp must be monotonically increasing`)
+* **Gejala:** Saat sistem sudah berjalan dan berhasil mengirim perintah (misal `Set iso to 160`), program tiba-tiba berhenti dengan error `ValueError: Input timestamp must be monotonically increasing` pada `detector.detect_for_video()`, lalu memicu `atexit` memanggil `Camera disconnected.`.
+* **Akar Masalah:** Kode sebelumnya memakai `time.time()` yang dapat mengalami penyesuaian jam mundur sesaat (*clock sync* WSL2 dengan Windows), maupun menghasilkan angka milidetik bulat yang sama dua kali berturut-turut jika dua frame webcam terbaca dalam rentang `< 1 ms`. Mode `VIDEO` MediaPipe mewajibkan setiap frame memiliki nilai `timestamp_ms` yang **strictly increasing** (`timestamp_ms > last_timestamp_ms`).
+* **Solusi:** Mengganti sumber waktu menjadi **`time.monotonic()`** (tahan terhadap perubahan jam sistem) disertai penjagaan `if timestamp_ms <= last_timestamp_ms: timestamp_ms = last_timestamp_ms + 1` di [main_gesture_control.py](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/main_gesture_control.py#L350-L361), [data_collector.py](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/data_collector.py#L245-L249), dan [test_hand_tracking.py](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/test_hand_tracking.py#L90-L95).
+
+---
+
 ## Catatan Tambahan untuk Deployment Perangkat Edge (Raspberry Pi)
 Berdasarkan evaluasi pengembangan di atas, hal berikut perlu diperhatikan saat menjalankan sistem pada perangkat target Raspberry Pi:
 1. **Nonaktifkan Auto-Mount Desktop (`gvfs`):** Pada Raspberry Pi OS Desktop, File Manager dapat mengunci port USB kamera Sony saat dicolok sehingga `gphoto2` gagal melakukan *claim* USB. Jalankan `gio mount -s gphoto2` sebelum memulai program Python.
@@ -138,3 +146,4 @@ Berdasarkan evaluasi pengembangan di atas, hal berikut perlu diperhatikan saat m
    * Gunakan Power Bank/regulator yang stabil di **5V / 3A** (Raspberry Pi 4) atau **5V / 5A USB-PD** (Raspberry Pi 5) dengan kabel USB-C pendek agar terhindar dari *undervoltage*.
    * Matikan pengaturan **`USB Power Supply` -> `Off`** pada menu kamera Sony ILCE-5000 agar kamera tidak ikut menyedot daya dari port USB Raspberry Pi untuk mengisi baterainya sendiri.
    * Validasi kestabilan tegangan sistem pada beban penuh menggunakan perintah `vcgencmd get_throttled` (`0x0` menandakan suplai daya 100% stabil).
+

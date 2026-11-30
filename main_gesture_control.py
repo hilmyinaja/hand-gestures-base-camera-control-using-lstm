@@ -313,11 +313,11 @@ def main():
 
     # Sliding Window Buffer & Timers
     sliding_window = collections.deque(maxlen=SEQUENCE_LENGTH)
-    last_sample_time = 0
-    last_trigger_time = 0
+    last_sample_time = -10.0
+    last_trigger_time = -10.0
     last_action_msg = "Sistem Siap (Standby)"
     last_action_color = (0, 255, 128)
-    shutter_flash_time = 0
+    shutter_flash_time = -10.0
 
     # Variabel Stabilisasi & Konfirmasi Multiframe (Anti-Glitch / Anti-Flicker)
     smoothed_probs = None
@@ -325,8 +325,9 @@ def main():
     consecutive_counter = 0
 
     mirror_view = True
-    start_time = time.time()
-    prev_time = time.time()
+    start_time = time.monotonic()
+    prev_time = time.monotonic()
+    last_timestamp_ms = -1
     read_fail_count = 0
 
     while True:
@@ -343,16 +344,19 @@ def main():
             frame = cv2.flip(frame, 1)
 
         h, w, _ = frame.shape
-        now = time.time()
+        now = time.monotonic()
 
         # Hitung FPS
         fps = 1.0 / (now - prev_time) if (now - prev_time) > 0 else 0
         prev_time = now
 
-        # Ekstraksi MediaPipe Hands
+        # Ekstraksi MediaPipe Hands (pastikan timestamp selalu naik monotonik meski < 1 ms atau clock sync WSL)
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
         timestamp_ms = int((now - start_time) * 1000)
+        if timestamp_ms <= last_timestamp_ms:
+            timestamp_ms = last_timestamp_ms + 1
+        last_timestamp_ms = timestamp_ms
         result = detector.detect_for_video(mp_image, timestamp_ms)
 
         hand_present = bool(result and result.hand_landmarks)
