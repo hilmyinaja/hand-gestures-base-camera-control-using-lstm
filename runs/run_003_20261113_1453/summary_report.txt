@@ -1,0 +1,26 @@
+=================================================================
+   RINGKASAN EKSPERIMEN RUN_003 (UNTUK BAB 4 SKRIPSI)   
+=================================================================
+Waktu Pelatihan      : 2026-11-13 14:53:58
+Total Sampel Dataset : 651 sampel (9 kelas)
+Epoch Dilatih        : 44 (Best Epoch: 29)
+Akurasi Uji (Test)   : 100.00%
+Loss Uji (Test)      : 0.0023
+Macro F1-Score       : 1.0000
+
+Classification Report Lengkap:
+              precision    recall  f1-score   support
+
+   rotate_cw     1.0000    1.0000    1.0000         9
+  rotate_ccw     1.0000    1.0000    1.0000         9
+   next_mode     1.0000    1.0000    1.0000        13
+ lock_unlock     1.0000    1.0000    1.0000        13
+     zoom_in     1.0000    1.0000    1.0000         9
+    zoom_out     1.0000    1.0000    1.0000        10
+  snap_photo     1.0000    1.0000    1.0000         9
+record_video     1.0000    1.0000    1.0000        13
+        idle     1.0000    1.0000    1.0000        13
+
+    accuracy                         1.0000        98
+   macro avg     1.0000    1.0000    1.0000        98
+weighted avg     1.0000    1.0000    1.0000        98
