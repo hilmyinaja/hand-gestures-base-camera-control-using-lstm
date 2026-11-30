@@ -5,9 +5,13 @@ Hilmy Abid Syafi Abiyyu (NRP 5024231029) - Teknik Komputer FTEIC ITS
 """
 
 import cv2
+import sys
 import time
 import os
 import json
+import queue
+import atexit
+import threading
 import collections
 import platform
 import numpy as np
@@ -15,6 +19,13 @@ import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 import tensorflow as tf
+
+try:
+    from camera_control import CameraControl
+    GPHOTO_AVAILABLE = True
+except ImportError:
+    CameraControl = None
+    GPHOTO_AVAILABLE = False
 
 # --- Konfigurasi Sesuai Bab 3 Metodologi ---
 TARGET_FPS = 20
@@ -90,10 +101,156 @@ def open_camera():
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
     return cap
 
+
+class CameraWorker:
+    """Thread worker asinkron untuk mengeksekusi perintah libgphoto2 ke kamera Sony tanpa membuat webcam lag."""
+
+    CONFIG_MAP = {
+        "ISO": "iso",
+        "Aperture": "f-number",
+        "Shutter": "shutterspeed",
+    }
+
+    def __init__(self, force_sim=False):
+        self.force_sim = force_sim
+        self.cam = None
+        self.connected = False
+        self._queue = queue.Queue()
+        self._lock = threading.Lock()
+        self._pending_params = {}
+        self._feedback = None
+        self._thread = None
+
+    def connect_and_sync(self, param_tables, param_indices):
+        """Mencoba menghubungkan ke kamera Sony via gphoto2 dan menyinkronkan opsi parameter aslinya."""
+        if self.force_sim:
+            print("[Info] Mode SIMULASI dipaksa aktif (--sim).")
+            return False
+
+        if not GPHOTO_AVAILABLE:
+            print("[Info] Library gphoto2 tidak tersedia di environment ini. Berjalan dalam Mode SIMULASI HUD.")
+            return False
+
+        try:
+            cam = CameraControl()
+            cam.connect()
+            self.cam = cam
+            self.connected = True
+
+            # Sinkronkan tabel pilihan & nilai awal langsung dari kamera fisik Sony
+            sync_getters = {
+                "ISO": cam.get_iso,
+                "Aperture": cam.get_aperture,
+                "Shutter": cam.get_shutter_speed,
+            }
+            for mode_name, cfg_key in self.CONFIG_MAP.items():
+                choices = cam.get_config_choices(cfg_key)
+                if choices:
+                    param_tables[mode_name] = choices
+                current_val = sync_getters[mode_name]()
+                if current_val is not None and str(current_val) in param_tables[mode_name]:
+                    param_indices[mode_name] = param_tables[mode_name].index(str(current_val))
+                else:
+                    param_indices[mode_name] = min(param_indices[mode_name], len(param_tables[mode_name]) - 1)
+
+            self._thread = threading.Thread(target=self._worker_loop, daemon=True)
+            self._thread.start()
+            print("✔ Kamera Sony ILCE-5000 terhubung & tersinkronisasi penuh (Fase 6 Aktif)!")
+            return True
+        except Exception as e:
+            print(f"[Peringatan] Kamera Sony belum terhubung ({e}). Beralih otomatis ke Mode SIMULASI HUD.")
+            self.cam = None
+            self.connected = False
+            return False
+
+    def enqueue_param(self, mode_name, value):
+        """Mengirim perubahan parameter (ISO/Aperture/Shutter) dengan coalescing nilai terbaru."""
+        if not self.connected or mode_name not in self.CONFIG_MAP:
+            return
+        with self._lock:
+            already_queued = mode_name in self._pending_params
+            self._pending_params[mode_name] = value
+        if not already_queued:
+            self._queue.put(("param", mode_name))
+
+    def enqueue_action(self, action_name):
+        """Mengirim perintah aksi diskrit ('capture', 'start_rec', 'stop_rec') ke kamera."""
+        if not self.connected:
+            return
+        self._queue.put(("action", action_name))
+
+    def consume_feedback(self):
+        """Mengambil pesan status terbaru dari thread worker kamera (jika ada)."""
+        with self._lock:
+            fb = self._feedback
+            self._feedback = None
+            return fb
+
+    def _set_feedback(self, msg, color):
+        with self._lock:
+            self._feedback = (msg, color)
+
+    def _worker_loop(self):
+        while True:
+            kind, payload = self._queue.get()
+            if kind == "stop":
+                self._queue.task_done()
+                break
+
+            try:
+                if kind == "param":
+                    with self._lock:
+                        val = self._pending_params.pop(payload, None)
+                    if val is not None:
+                        if payload == "ISO":
+                            ok = self.cam.set_iso(val)
+                        elif payload == "Aperture":
+                            ok = self.cam.set_aperture(val)
+                        elif payload == "Shutter":
+                            ok = self.cam.set_shutter_speed(val)
+                        else:
+                            ok = False
+                        if not ok:
+                            self._set_feedback(f"Gagal set {payload} -> {val} (Cek Mode Dial)", (0, 140, 255))
+
+                elif kind == "action":
+                    if payload == "capture":
+                        ok = self.cam.capture_photo(download=True)
+                        if ok:
+                            self._set_feedback("Foto tersimpan di hasil_jepretan/", (0, 255, 0))
+                        else:
+                            self._set_feedback("Capture selesai / cek status kamera", (0, 255, 255))
+                    elif payload == "start_rec":
+                        ok = self.cam.start_recording()
+                        if not ok:
+                            self._set_feedback("Gagal mulai rekam video di kamera", (0, 0, 255))
+                    elif payload == "stop_rec":
+                        ok = self.cam.stop_recording()
+                        if not ok:
+                            self._set_feedback("Gagal menghentikan rekam video", (0, 0, 255))
+            except Exception as e:
+                print(f"[CameraWorker Error] {e}")
+                self._set_feedback("Error komunikasi kamera USB!", (0, 0, 255))
+            finally:
+                self._queue.task_done()
+
+    def stop(self):
+        if self._thread is not None and self._thread.is_alive():
+            self._queue.put(("stop", None))
+            self._thread.join(timeout=2.0)
+            self._thread = None
+        if self.cam is not None:
+            self.cam.disconnect()
+            self.cam = None
+            self.connected = False
+
+
 def main():
     print("=================================================================")
-    print("   SISTEM KONTROL GESTUR KAMERA REAL-TIME (FASE 5)               ")
+    print("   SISTEM KONTROL GESTUR KAMERA REAL-TIME (FASE 6: TERINTEGRASI) ")
     print("=================================================================")
+
+    force_sim = ("--sim" in sys.argv)
 
     # 1. Muat Label Kelas
     classes = load_classes()
@@ -126,13 +283,6 @@ def main():
     )
     detector = vision.HandLandmarker.create_from_options(options)
 
-    # 4. Buka Kamera Masukan
-    cap = open_camera()
-    if not cap.isOpened():
-        print("[Error] Webcam tidak terdeteksi!")
-        return
-    print("✔ Webcam aktif! Jendela antarmuka visual terbuka.")
-
     # --- Parameter State Machine Sistem Kamera ---
     current_mode_idx = 0       # 0: ISO, 1: Aperture, 2: Shutter, 3: Zoom
     param_indices = {
@@ -141,6 +291,19 @@ def main():
         "Shutter": 2,    # 1/125s
         "Zoom": 0        # 1.0x
     }
+
+    # 4. Hubungkan Kamera Fisik Sony ILCE-5000 (atau fallback ke Simulasi HUD)
+    cam_worker = CameraWorker(force_sim=force_sim)
+    cam_worker.connect_and_sync(PARAM_TABLES, param_indices)
+    atexit.register(cam_worker.stop)
+
+    # 5. Buka Kamera Masukan (Webcam)
+    cap = open_camera()
+    if not cap.isOpened():
+        print("[Error] Webcam tidak terdeteksi!")
+        cam_worker.stop()
+        return
+    print("✔ Webcam aktif! Jendela antarmuka visual terbuka.")
 
     lock_system_active = ENABLE_LOCK_SYSTEM  # Toggle Fitur Lock (Bisa di-toggle via tombol 'B')
     is_locked = False                        # Status Kunci Sistem
@@ -271,6 +434,11 @@ def main():
                 last_action_msg = "Timeout 5s! Sistem terkunci kembali"
                 last_action_color = (0, 0, 255)
 
+        # Cek feedback asinkron terbaru dari worker kamera Sony
+        worker_fb = cam_worker.consume_feedback()
+        if worker_fb is not None:
+            last_action_msg, last_action_color = worker_fb
+
         # --- Logika Eksekusi Perintah & State Machine Terverifikasi ---
         if is_triggered and candidate_gesture:
             target_class = candidate_gesture
@@ -313,15 +481,16 @@ def main():
                         if not lock_system_active:
                             is_recording = True
                             is_locked = False
+                            cam_worker.enqueue_action("start_rec")
                             last_action_msg = "🔴 REKAM VIDEO DIMULAI (BYPASS LOCK)"
                             last_action_color = (0, 0, 255)
-                        else:
-                            if not is_locked:
-                                is_recording = True
-                                is_locked = True
-                                unlock_for_stop_pending = False
-                                last_action_msg = "🔴 REKAM VIDEO DIMULAI (AUTO-LOCKED)"
-                                last_action_color = (0, 0, 255)
+                        elif not is_locked:
+                            is_recording = True
+                            is_locked = True
+                            unlock_for_stop_pending = False
+                            cam_worker.enqueue_action("start_rec")
+                            last_action_msg = "🔴 REKAM VIDEO DIMULAI (AUTO-LOCKED)"
+                            last_action_color = (0, 0, 255)
                         last_trigger_time = now
                         sliding_window.clear()
                         consecutive_counter = 0
@@ -329,25 +498,25 @@ def main():
                     else:
                         # Hentikan Rekam Video
                         if not lock_system_active:
-                            # Jika lock dimatikan, gestur peace langsung stop tanpa perlu kepalan tangan!
                             is_recording = False
+                            cam_worker.enqueue_action("stop_rec")
                             last_action_msg = "⏹️ REKAM VIDEO SELESAI & TERSIMPAN"
                             last_action_color = (0, 255, 0)
                             last_trigger_time = now
                             sliding_window.clear()
                             consecutive_counter = 0
                             candidate_gesture = None
-                        else:
-                            if not is_locked and unlock_for_stop_pending:
-                                is_recording = False
-                                unlock_for_stop_pending = False
-                                is_locked = False
-                                last_action_msg = "⏹️ REKAM VIDEO SELESAI & TERSIMPAN"
-                                last_action_color = (0, 255, 0)
-                                last_trigger_time = now
-                                sliding_window.clear()
-                                consecutive_counter = 0
-                                candidate_gesture = None
+                        elif not is_locked and unlock_for_stop_pending:
+                            is_recording = False
+                            unlock_for_stop_pending = False
+                            is_locked = False
+                            cam_worker.enqueue_action("stop_rec")
+                            last_action_msg = "⏹️ REKAM VIDEO SELESAI & TERSIMPAN"
+                            last_action_color = (0, 255, 0)
+                            last_trigger_time = now
+                            sliding_window.clear()
+                            consecutive_counter = 0
+                            candidate_gesture = None
 
             # 3. GESTUR LAINNYA (Hanya dieksekusi jika sistem UNLOCKED atau Lock dimatikan)
             elif (not lock_system_active or not is_locked) and not (lock_system_active and is_recording):
@@ -356,7 +525,8 @@ def main():
                     if time_since_last_trigger >= DISCRETE_COOLDOWN:
                         current_mode_idx = (current_mode_idx + 1) % len(CAMERA_MODES)
                         new_mode = CAMERA_MODES[current_mode_idx]
-                        last_action_msg = f"Mode Aktif: {new_mode} ({param_indices[new_mode]})"
+                        cur_val = PARAM_TABLES[new_mode][param_indices[new_mode]]
+                        last_action_msg = f"Mode Aktif: {new_mode} ({cur_val})"
                         last_action_color = (0, 255, 255)
                         last_trigger_time = now
                         sliding_window.clear()
@@ -367,7 +537,8 @@ def main():
                 elif target_class == "snap_photo":
                     if time_since_last_trigger >= DISCRETE_COOLDOWN:
                         shutter_flash_time = now
-                        last_action_msg = "📸 JEPRET FOTO! Shutter Released"
+                        cam_worker.enqueue_action("capture")
+                        last_action_msg = "📸 JEPRET FOTO! Mengirim perintah ke kamera..."
                         last_action_color = (0, 255, 0)
                         last_trigger_time = now
                         sliding_window.clear()
@@ -381,7 +552,13 @@ def main():
                         if param_indices[active_param_name] < len(table) - 1:
                             param_indices[active_param_name] += 1
                         val = table[param_indices[active_param_name]]
-                        last_action_msg = f"{active_param_name} Naik (+1) ➔ {val}"
+                        if active_param_name in CameraWorker.CONFIG_MAP:
+                            cam_worker.enqueue_param(active_param_name, val)
+                            last_action_msg = f"{active_param_name} Naik (+1) -> {val}"
+                        elif cam_worker.connected:
+                            last_action_msg = f"Zoom ({val}) [Bypass di Sony A5000]"
+                        else:
+                            last_action_msg = f"{active_param_name} Naik (+1) -> {val}"
                         last_action_color = (0, 255, 128)
                         last_trigger_time = now
                         consecutive_counter = 1  # Reset parsial untuk scroll yang halus dan ritmis
@@ -393,7 +570,13 @@ def main():
                         if param_indices[active_param_name] > 0:
                             param_indices[active_param_name] -= 1
                         val = table[param_indices[active_param_name]]
-                        last_action_msg = f"{active_param_name} Turun (-1) ➔ {val}"
+                        if active_param_name in CameraWorker.CONFIG_MAP:
+                            cam_worker.enqueue_param(active_param_name, val)
+                            last_action_msg = f"{active_param_name} Turun (-1) -> {val}"
+                        elif cam_worker.connected:
+                            last_action_msg = f"Zoom ({val}) [Bypass di Sony A5000]"
+                        else:
+                            last_action_msg = f"{active_param_name} Turun (-1) -> {val}"
                         last_action_color = (0, 200, 255)
                         last_trigger_time = now
                         consecutive_counter = 1
@@ -404,7 +587,8 @@ def main():
                         z_table = PARAM_TABLES["Zoom"]
                         if param_indices["Zoom"] < len(z_table) - 1:
                             param_indices["Zoom"] += 1
-                        last_action_msg = f"Zoom In (+): {z_table[param_indices['Zoom']]}"
+                        suffix = " [Bypass Sony A5000]" if cam_worker.connected else ""
+                        last_action_msg = f"Zoom In (+): {z_table[param_indices['Zoom']]}{suffix}"
                         last_action_color = (255, 128, 0)
                         last_trigger_time = now
                         consecutive_counter = 1
@@ -415,7 +599,8 @@ def main():
                         z_table = PARAM_TABLES["Zoom"]
                         if param_indices["Zoom"] > 0:
                             param_indices["Zoom"] -= 1
-                        last_action_msg = f"Zoom Out (-): {z_table[param_indices['Zoom']]}"
+                        suffix = " [Bypass Sony A5000]" if cam_worker.connected else ""
+                        last_action_msg = f"Zoom Out (-): {z_table[param_indices['Zoom']]}{suffix}"
                         last_action_color = (255, 128, 0)
                         last_trigger_time = now
                         consecutive_counter = 1
@@ -470,6 +655,11 @@ def main():
         # Feedback Aksi Terakhir di sebelah kanan status bar
         cv2.putText(frame, last_action_msg, (280, status_box_y + 26),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.45, last_action_color, 1)
+
+        # Badge Status Koneksi Kamera Fisik & FPS
+        hw_label = f"HW: SONY ILCE-5000 | FPS: {fps:.0f}" if cam_worker.connected else f"HW: SIMULASI | FPS: {fps:.0f}"
+        hw_color = (0, 255, 128) if cam_worker.connected else (0, 200, 255)
+        cv2.putText(frame, hw_label, (20, 136), cv2.FONT_HERSHEY_SIMPLEX, 0.45, hw_color, 1)
 
         # 3. Bar Probabilitas & Status Konfirmasi di Bawah Layar
         bot_y = h - 45
@@ -533,8 +723,10 @@ def main():
                 last_action_color = (0, 0, 255) if is_locked else (0, 255, 0)
         elif key == ord('r') or key == ord('R'):
             is_recording = not is_recording
+            cam_worker.enqueue_action("start_rec" if is_recording else "stop_rec")
             last_action_msg = f"Manual Video: {'REC' if is_recording else 'STOP'}"
 
+    cam_worker.stop()
     cap.release()
     cv2.destroyAllWindows()
     try:

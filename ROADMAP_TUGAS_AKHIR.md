@@ -24,7 +24,7 @@
 | **Perangkat Lunak Koleksi Dataset** | ✅ **Selesai** | [data_collector.py](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/data_collector.py) | Full GUI 9 kelas, sampling rate 20 FPS (20 frame/sekuens), tombol hapus sampel (D), dan proteksi auto-cancel. |
 | **Perekaman Dataset Mandiri** | ✅ **Baseline Aktif** | `raw_videos/` & `dataset/` | Baseline 189 sampel (21 sampel/kelas x 9 kelas) selesai; siap ditambah berkala. |
 | **Pelatihan LSTM & Konversi TFLite**| ✅ **Selesai** | [train_lstm.py](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/train_lstm.py) | Model Stacked LSTM berhasil dilatih (Akurasi Uji: 100%, Loss: 0.025), diekspor ke `model_gesture.tflite` (269.9 KB FP16). |
-| **Inferensi Real-Time & Integrasi** | ⏳ **Aktif** | `main_gesture_control.py` | Siap menguji inferensi webcam real-time dengan sliding window 20 frame & filter debouncing. |
+| **Inferensi Real-Time & Integrasi** | ✅ **Terintegrasi** | [main_gesture_control.py](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/main_gesture_control.py) | Inferensi real-time TFLite + `CameraWorker` asinkron ke Sony ILCE-5000 (`gphoto2`), dengan *auto-fallback* mode simulasi. |
 
 ---
 
@@ -168,10 +168,11 @@ flowchart TD
 
 ---
 
-### Fase 6: Integrasi Sistem Terpadu & Pengujian Evaluasi TA (⏱️ Antrean)
-* **Integrasi End-to-End:**
-  * Menghubungkan modul inferensi gestur TFLite dengan [CameraControl](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/camera_control.py) via USB PTP libgphoto2.
-  * Tampilan GUI interaktif: Video webcam, garis landmark, status parameter kamera (ISO, Aperture, Shutter Speed), dan status Lock/Unlock.
+### Fase 6: Integrasi Sistem Terpadu & Pengujian Evaluasi TA (⏳ Sedang Berjalan)
+* **Integrasi End-to-End (✅ Terimplementasi):**
+  * [main_gesture_control.py](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/main_gesture_control.py) terhubung langsung dengan [CameraControl](file:///c:/Hilmy's/Git/camera-control-using-hand-gestures/camera_control.py) melalui `CameraWorker` *background thread* asinkron sehingga panggilan USB PTP `libgphoto2` tidak memblokir stream webcam 20 FPS.
+  * Mendukung sinkronisasi otomatis pilihan `iso`, `f-number`, dan `shutterspeed` langsung dari kamera Sony ILCE-5000 serta *auto-fallback* ke Mode Simulasi saat kamera tidak terhubung atau memakai flag `--sim`.
+  * Tampilan GUI interaktif: Video webcam, garis landmark, status parameter kamera, badge koneksi perangkat keras (`HW: SONY ILCE-5000` / `HW: SIMULASI`), status Lock/Bypass (`[B]`), dan status rekam video.
 * **Pengambilan Data Pengujian untuk Naskah Skripsi (Bab 3.5.2):**
   1. **End-to-End Latency** (milidetik dari gestur selesai hingga kamera Sony merespons).
   2. **Throughput / FPS** sistem pada perangkat edge.
@@ -187,5 +188,5 @@ flowchart TD
 | **Fase 2** | Skrip `data_collector.py` selesai dibuat (Full GUI 9 kelas) | ✅ **Selesai** |
 | **Fase 3** | Dataset `raw_videos/` & `dataset/` terkumpul lengkap (target ~150–200 sampel x 9 kelas) | ⏳ **Sedang Berjalan** |
 | **Fase 4** | Model LSTM terlatih, file `.tflite` diekspor, dan Confusion Matrix dihasilkan | ✅ **Selesai** |
-| **Fase 5** | Inferensi real-time lancar dengan continuous scroll sliding window & debouncing | ⏳ **Aktif** |
-| **Fase 6** | Integrasi penuh ke `camera_control.py` & pengambilan data tabel skripsi | ⏱️ Antrean |
+| **Fase 5** | Inferensi real-time lancar dengan continuous scroll sliding window & debouncing | ✅ **Selesai** |
+| **Fase 6** | Integrasi penuh ke `camera_control.py` & pengambilan data tabel skripsi | ⏳ **Aktif** |

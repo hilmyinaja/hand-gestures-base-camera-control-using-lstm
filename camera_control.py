@@ -28,7 +28,10 @@ class CameraControl:
 
     def disconnect(self):
         """Disconnects from the camera."""
-        self.camera.exit()
+        try:
+            self.camera.exit()
+        except gp.GPhoto2Error:
+            pass
         print("Camera disconnected.")
 
     def _get_config(self):
@@ -47,6 +50,15 @@ class CameraControl:
             print(f"Error: Could not get config '{config_name}'.")
             return None
 
+    def get_config_choices(self, config_name):
+        """Returns a list of valid choices supported by the connected camera for a config."""
+        try:
+            config = self._get_config()
+            widget = config.get_child_by_name(config_name)
+            return [str(c) for c in widget.get_choices()]
+        except gp.GPhoto2Error:
+            return []
+
     def _set_config_value(self, config_name, value):
         """Helper to set a configuration value."""
         try:
@@ -55,14 +67,16 @@ class CameraControl:
             widget.set_value(value)
             self._set_config(config)
             print(f"Set {config_name} to {value}")
+            return True
         except gp.GPhoto2Error as e:
             print(f"Error setting {config_name} to {value}: {e}")
+            return False
 
     # --- Properties Control ---
 
     def set_iso(self, iso_value):
         """Sets the ISO value."""
-        self._set_config_value('iso', str(iso_value))
+        return self._set_config_value('iso', str(iso_value))
 
     def get_iso(self):
         """Gets the current ISO value."""
@@ -70,7 +84,7 @@ class CameraControl:
 
     def set_aperture(self, aperture_value):
         """Sets the aperture (f-number)."""
-        self._set_config_value('f-number', str(aperture_value))
+        return self._set_config_value('f-number', str(aperture_value))
 
     def get_aperture(self):
         """Gets the current aperture."""
@@ -78,7 +92,7 @@ class CameraControl:
 
     def set_shutter_speed(self, speed):
         """Sets the shutter speed."""
-        self._set_config_value('shutterspeed', str(speed))
+        return self._set_config_value('shutterspeed', str(speed))
 
     def get_shutter_speed(self):
         """Gets the current shutter speed."""
@@ -99,8 +113,10 @@ class CameraControl:
         try:
             self.connect()
             print("[Sistem] Berhasil menyambung kembali!")
+            return True
         except Exception as e:
             print(f"[Sistem] Gagal menyambung kembali: {e}\nPastikan kamu sudah menggunakan flag --auto-attach di Windows.")
+            return False
 
     def capture_photo(self, download=True, target_path=None):
         """Captures a photo using trigger_capture to avoid USB reset on Sony."""
@@ -128,35 +144,39 @@ class CameraControl:
                         camera_file = self.camera.file_get(file_path.folder, file_path.name, gp.GP_FILE_TYPE_NORMAL)
                         camera_file.save(target_file)
                         print(f"Unduhan selesai! Tersimpan di folder: {target_path}")
-                        break
+                        return True
                     
                     timeout -= 1000
                     
                 if timeout <= 0:
                     print("Waktu habis menunggu foto tersimpan (Apakah SD Card penuh/tidak ada?).")
+                    return False
             else:
                 print("Foto berhasil dijepret (Hanya disimpan di SD Card kamera).")
+                return True
                 
         except gp.GPhoto2Error as e:
             print(f"Kamera mendadak terputus setelah memotret: {e}")
             self.reconnect()
+            return False
 
     def start_recording(self):
         """Starts video recording. Note: Implementation depends heavily on camera model."""
-        try:
-            # Many cameras use the 'movie' config to toggle recording
-            self._set_config_value('movie', 1)
+        ok = self._set_config_value('movie', 1)
+        if ok:
             print("Video recording started.")
-        except gp.GPhoto2Error:
+        else:
             print("Failed to start recording. This feature may not be supported or requires a different config name.")
+        return ok
 
     def stop_recording(self):
         """Stops video recording."""
-        try:
-            self._set_config_value('movie', 0)
+        ok = self._set_config_value('movie', 0)
+        if ok:
             print("Video recording stopped.")
-        except gp.GPhoto2Error:
+        else:
             print("Failed to stop recording.")
+        return ok
 
     # --- Lens Control (Power Zoom) ---
     
